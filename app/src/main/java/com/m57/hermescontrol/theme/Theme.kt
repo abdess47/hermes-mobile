@@ -1,6 +1,8 @@
 package com.m57.hermescontrol.theme
 
+import android.content.Context
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -22,6 +24,12 @@ enum class ThemePreference { SYSTEM, LIGHT, DARK }
 
 @Serializable
 enum class ThemePreset { DEFAULT, MONOCHROME, GRUVBOX, CATPPUCCIN, AMOLED, NORD, GARNET }
+
+data class CustomThemeOptions(
+    val accentRgb: Int? = null,
+    val bubbleStyle: ChatBubbleStyle = ChatBubbleStyle.SOLID,
+    val backgroundRgb: Int? = null,
+)
 
 val LocalThemePreference = compositionLocalOf { ThemePreference.SYSTEM }
 val LocalThemePreset = compositionLocalOf { ThemePreset.DEFAULT }
@@ -45,16 +53,23 @@ internal fun resolveColorScheme(
 
 /**
  * Resolve the semantic status colors for a preset + dark flag.
- * Same fallback rule as the scheme.
+ * Custom accents always use the default green/red semantic palette for this mode.
  */
 internal fun resolveStatusColors(
     preset: ThemePreset,
     darkTheme: Boolean,
+    customAccent: Boolean = false,
 ): HermesStatusColors {
-    val theme = preset.palette()
+    val theme = if (customAccent) DefaultTheme else preset.palette()
     // DefaultTheme is FULL — its status colors are never null for either mode.
     return theme.statusFor(darkTheme) ?: requireNotNull(DefaultTheme.statusFor(darkTheme))
 }
+
+@RequiresApi(Build.VERSION_CODES.S)
+internal fun resolveDynamicColorScheme(
+    context: Context,
+    darkTheme: Boolean,
+): ColorScheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -63,7 +78,7 @@ fun HermesControlTheme(
     useDynamicColors: Boolean = false,
     themePreset: ThemePreset = ThemePreset.DEFAULT,
     chatFontScale: Float = LocalChatFontScale.current,
-    customAccentRgb: Int? = null,
+    customTheme: CustomThemeOptions = CustomThemeOptions(),
     content: @Composable () -> Unit,
 ) {
     val darkTheme =
@@ -76,26 +91,24 @@ fun HermesControlTheme(
     val context = LocalContext.current
     val dynamicAvailable =
         useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val accent = activeCustomAccent(customAccentRgb, LocalSupporterPackEntitled.current, dynamicAvailable)
+    val entitled = LocalSupporterPackEntitled.current
+    val accent = activeCustomColor(customTheme.accentRgb, entitled, dynamicAvailable)
+    val background = activeCustomColor(customTheme.backgroundRgb, entitled, dynamicAvailable)
+    val statusColors = resolveStatusColors(themePreset, darkTheme, customAccent = accent != null)
     val colorScheme =
         if (dynamicAvailable) {
-            if (darkTheme) {
-                dynamicDarkColorScheme(context)
-            } else {
-                dynamicLightColorScheme(context)
-            }
-        } else if (accent != null) {
-            remember(themePreset, darkTheme, accent) { customAccentScheme(themePreset, darkTheme, accent) }
+            resolveDynamicColorScheme(context, darkTheme)
         } else {
-            resolveColorScheme(themePreset, darkTheme)
+            remember(themePreset, darkTheme, accent, background) {
+                resolveCustomThemePalette(themePreset, darkTheme, accent, background).scheme
+            }
         }
-
-    val statusColors = resolveStatusColors(themePreset, darkTheme)
 
     CompositionLocalProvider(
         LocalThemePreference provides themePreference,
         LocalThemePreset provides themePreset,
         LocalChatFontScale provides chatFontScale,
+        LocalChatBubbleStyle provides (if (entitled) customTheme.bubbleStyle else ChatBubbleStyle.SOLID),
         LocalHermesStatusColors provides statusColors,
         LocalSpacing provides SpacingDefaults,
         LocalMotion provides MotionDefaults,
